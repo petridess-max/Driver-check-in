@@ -1,0 +1,163 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>Driver Check In/Out</title>
+
+  <!-- QR code scanner library -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.6/minified/html5-qrcode.min.js"></script>
+
+  <style>
+    body { font-family: sans-serif; padding: 12px; max-width:720px; margin:0 auto; }
+    h1 { font-size: 20px; margin-bottom: 12px; }
+    label { display:block; margin-top:10px; font-weight:600; }
+    input, select, button { width:100%; padding:10px; margin-top:6px; border:1px solid #ccc; border-radius:8px; box-sizing:border-box; }
+    button.primary { background:#111; color:#fff; border:none; margin-top:12px; }
+    button.ghost { background:#f5f5f5; color:#111; border:1px solid #ddd; margin-top:8px; }
+    #reader { width:100%; height:320px; border-radius:10px; overflow:hidden; background:#000; }
+    #form { margin-top:12px; }
+    .small { font-size:13px; color:#666; margin-top:6px; }
+  </style>
+</head>
+<body>
+
+<h1>QR Check In / Check Out</h1>
+
+<div id="reader"></div>
+
+<div id="qrInfo" class="small" style="display:none">QR: <span id="qrVal"></span></div>
+
+<form id="form" style="display:none" onsubmit="return false;">
+  <label>Driver Name</label>
+  <input id="driver" placeholder="Driver full name" />
+
+  <label>License Plate</label>
+  <input id="plate" placeholder="License plate" />
+
+  <div id="checkInFields">
+    <label>Issues before leaving</label>
+    <input id="issues_before" placeholder="None" />
+
+    <label>Clean Interior/Exterior</label>
+    <select id="clean">
+      <option value="Yes">Yes</option>
+      <option value="No">No</option>
+    </select>
+  </div>
+
+  <div id="checkOutFields" style="display:none">
+    <label>Issues during trip / at return</label>
+    <input id="issues_after" placeholder="None" />
+  </div>
+
+  <div class="row">
+    <button type="button" class="primary" id="checkInBtn">Check In</button>
+    <button type="button" class="ghost" id="checkOutBtn">Check Out</button>
+  </div>
+
+  <div style="margin-top:10px;">
+    <button type="button" id="scanAgain" style="display:none">Scan Another</button>
+  </div>
+
+  <div id="status" class="small" style="margin-top:8px; display:none"></div>
+</form>
+
+<script>
+/* ===== CONFIG ===== */
+const SHEET_URL = "https://script.google.com/macros/s/AKfycbycyfW6XHKgdEM6A_ZyXmvoAEHUrECe-hQ7LhhJkP6eKjAMd8PAQBrjSGUMtNodDeX9nw/exec"; // <-- Replace this with your Apps Script URL
+const SECRET_VALUE = ""; // leave empty if you didn't set a secret in Apps Script
+/* ===== /CONFIG ===== */
+
+let currentQr = "";
+
+function showStatus(msg, ok=true) {
+  const el = document.getElementById('status');
+  el.style.display = 'block';
+  el.style.color = ok ? 'green' : 'red';
+  el.textContent = msg;
+}
+
+async function sendToSheet(payload) {
+  try {
+    const res = await fetch(SHEET_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (json && json.ok) { showStatus("Recorded ✓"); return true; }
+    else { showStatus("Server error: " + (json.error || res.statusText), false); return false; }
+  } catch(err) {
+    showStatus("Network error: " + err.message, false); return false;
+  }
+}
+
+function onScanSuccess(decodedText) {
+  currentQr = decodedText;
+  document.getElementById('qrVal').textContent = currentQr;
+  document.getElementById('qrInfo').style.display = 'block';
+  document.getElementById('reader').style.display = 'none';
+  document.getElementById('form').style.display = 'block';
+  document.getElementById('scanAgain').style.display = 'inline-block';
+  showCheckIn();
+}
+
+function showCheckIn() {
+  document.getElementById('checkInFields').style.display = 'block';
+  document.getElementById('checkOutFields').style.display = 'none';
+}
+
+function showCheckOut() {
+  document.getElementById('checkInFields').style.display = 'none';
+  document.getElementById('checkOutFields').style.display = 'block';
+}
+
+// Check In button
+document.getElementById('checkInBtn').addEventListener('click', async () => {
+  const payload = {
+    secret: SECRET_VALUE,
+    qr: currentQr,
+    driver: document.getElementById('driver').value.trim(),
+    plate: document.getElementById('plate').value.trim(),
+    issues_before: document.getElementById('issues_before').value.trim(),
+    clean: document.getElementById('clean').value,
+    issues_after: "",
+    status: "IN"
+  };
+  document.getElementById('checkInBtn').disabled = true;
+  await sendToSheet(payload);
+  document.getElementById('checkInBtn').disabled = false;
+});
+
+// Check Out button (first click reveals field, second submits)
+let checkOutStage = 0;
+document.getElementById('checkOutBtn').addEventListener('click', async (e) => {
+  if (checkOutStage === 0) { showCheckOut(); checkOutStage=1; showStatus("Fill 'Issues during trip' then click Check Out again"); return; }
+  const payload = {
+    secret: SECRET_VALUE,
+    qr: currentQr,
+    driver: document.getElementById('driver').value.trim(),
+    plate: document.getElementById('plate').value.trim(),
+    issues_before: document.getElementById('issues_before').value.trim(),
+    clean: document.getElementById('clean').value,
+    issues_after: document.getElementById('issues_after').value.trim(),
+    status: "OUT"
+  };
+  document.getElementById('checkOutBtn').disabled = true;
+  await sendToSheet(payload);
+  document.getElementById('checkOutBtn').disabled = false;
+});
+
+// Scan again button
+document.getElementById('scanAgain').addEventListener('click', () => { location.reload(); });
+
+/* ===== Start QR scanner ===== */
+const html5QrCode = new Html5Qrcode("reader");
+Html5Qrcode.getCameras().then(cameras => {
+  if (cameras && cameras.length) { html5QrCode.start(cameras[0].id, { fps:10, qrbox:250 }, onScanSuccess); }
+  else { showStatus("No camera found on this device", false); }
+}).catch(err => showStatus("Camera error: " + err.message, false));
+</script>
+</body>
+</html>
